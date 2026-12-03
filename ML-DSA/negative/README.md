@@ -19,12 +19,23 @@ Public keys only; the 4 test keys come from fixed seeds that are not published.
 
 ## Format
 
-Wycheproof `mldsa_verify_schema.json` (`testGroups[].publicKey`, `tests[].{tcId,comment,flags,msg,ctx,sig,result}`,
-hex), with 2 extensions:
+The layout is that of Wycheproof `mldsa_verify_schema.json`, hex throughout: each group has `type`, `publicKey`,
+`publicKeyDer`, `source` and `tests`; each test has `tcId`, `comment`, `flags`, `msg`, `ctx`, `sig` and `result`.
+`publicKeyDer` is a SubjectPublicKeyInfo with the id-ml-dsa-65 OID 2.16.840.1.101.3.4.3.18 around the `publicKey`
+bytes; a key of the wrong length is wrapped as it is, as Wycheproof does for its short and long keys.
 
-* `clause` on every test: the FIPS 204 algorithm and step that decides the expected result.
-* Groups of type `HashMlDsaVerify` (full file only): tests carry `ph` (the pre-hashed message) and `hashAlg`
-  (`SHA-512`, …); a consumer of the plain Wycheproof schema skips the group by its type.
+The files deviate from that schema in these points:
+
+* `clause` on every test: the FIPS 204 algorithm and step that decides the expected result. The schema does not
+  allow this field.
+* One group of type `HashMlDsaVerify` (full file only, 9 tests): the schema has only the type `MlDsaVerify`, and these
+  tests carry `ph` (the pre-hashed message) and `hashAlg` (`SHA2-512`, `SHA3-512` or `SHAKE-256`), which the schema
+  does not allow either. A consumer of the plain Wycheproof schema skips the group by its type.
+
+Checked with jsonschema 4.26.0 (Draft 7) against `schemas/mldsa_verify_schema.json` and `schemas/common.json` of
+C2SP/wycheproof (main at c0cfeee): `ML-DSA-65-negative.json` gives 96 errors (86 tests with `clause`, 9 tests with
+`clause`, `hashAlg` and `ph`, 1 group type `HashMlDsaVerify`), `ML-DSA-65-negative-noctx.json` gives 68 (one `clause`
+per test). With the schema extended by these 3 test fields and the second group type, both files give 0 errors.
 
 Two rules for runners:
 
@@ -50,15 +61,25 @@ pure, as internal or under another hash, and an all-zero `c~`.
 
 ## What answered them
 
-Seven verifiers agree with every expected verdict and with each other (0 disagreements, run of 2026-12-02):
-mldsa-native 2.1.0, OpenSSL 3.5.10 libcrypto, wolfCrypt 5.9.4, BoringSSL 0.20261105.0 (all four on armhf, Alpine
-3.21), pyca/cryptography 49.0.0, @noble/post-quantum 0.6.1, and a TypeScript wrapper around noble without a context
-parameter (the `noctx` file). Where a library's API takes fixed-size arrays, the wrong-length cases are refused by
-the calling program rather than the library.
+Seven verifiers agree with every expected verdict and with each other (0 disagreements, run of 2026-12-03 on the
+files as committed): mldsa-native 2.1.0, OpenSSL 3.5.10 libcrypto, wolfCrypt 5.9.4, BoringSSL 0.20261105.0 (all four
+built for armhf, run on Alpine 3.21.3 under qemu-user), pyca/cryptography 49.0.0, @noble/post-quantum 0.6.1, and a
+TypeScript wrapper around noble without a context parameter. Coverage differs:
+
+* mldsa-native and noble ran all 95 cases of the full file, including the `HashMlDsaVerify` group.
+* OpenSSL, wolfCrypt, BoringSSL and pyca/cryptography ran the 86 pure ML-DSA cases of the full file; their runners
+  have no HashML-DSA mode.
+* The wrapper ran the 8 cases of the full file that have an empty context and no pre-hash.
+* All seven ran all 68 cases of the `noctx` file.
+
+pyca/cryptography 51.0.0 gives the same answers. Where a library's API takes fixed-size arrays, the wrong-length
+cases are refused by the calling program rather than the library.
 
 Against 7 deliberately wrong verifiers derived from a plain-Python FIPS 204 reference (lax hint decoding, `z` bound
-with `<=`, `t1`/`tr` cached by `rho`, no length check, …), the full file kills all 7; the lab's flattened copy of the
-public sets kills 5.
+with `<=`, `t1`/`tr` cached by `rho`, no length check, …), the full file kills all 7. 240 public ML-DSA-65 cases
+(the 210 Wycheproof cases and the 30 ACVP pure and internal-interface cases) kill 6; they miss the verifier that
+ignores the pre-hash OID.
 
-A generator reproduces both files deterministically from the 4 seeds; the structure of the cases (comments,
-clauses, flags, lengths) is independent of the seeds, the key and signature bytes are not.
+Both files were made by a generator script that is not part of this contribution. It checks every expected verdict
+against the plain-Python reference before it writes a file. The structure of the cases (comments, clauses, flags,
+lengths) does not depend on the 4 key seeds; the key and signature bytes do.
